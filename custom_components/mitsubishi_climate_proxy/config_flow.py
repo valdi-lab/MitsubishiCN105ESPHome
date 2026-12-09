@@ -9,6 +9,7 @@ from homeassistant import config_entries
 from homeassistant.core import callback
 from homeassistant.const import CONF_NAME, CONF_SOURCE
 import homeassistant.helpers.config_validation as cv
+from homeassistant.helpers import selector
 from homeassistant.components.climate import DOMAIN as CLIMATE_DOMAIN
 from homeassistant.components.select import DOMAIN as SELECT_DOMAIN
 
@@ -61,6 +62,11 @@ class MitsubishiHybridConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             errors = _validate_coordinator(user_input)
             if not errors:
+                # A vane field left empty means "no vane": store nothing for it.
+                for key in (CONF_HORIZONTAL_VANE_ENTITY, CONF_VERTICAL_VANE_ENTITY):
+                    if not user_input.get(key):
+                        user_input.pop(key, None)
+
                 await self.async_set_unique_id(f"{user_input[CONF_SOURCE]}_hybrid")
                 self._abort_if_unique_id_configured()
 
@@ -69,28 +75,20 @@ class MitsubishiHybridConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     data=user_input
                 )
 
-        # Get list of climate entities to offer in dropdown
-        climate_entities = [
-            ent.entity_id for ent in self.hass.states.async_all(CLIMATE_DOMAIN)
-        ]
-
-        # Get list of select entities (for horizontal vane)
-        select_entities = [
-            ent.entity_id for ent in self.hass.states.async_all(SELECT_DOMAIN)
-        ]
-        # Add empty option for "no horizontal vane"
-        select_entities_with_none = [""] + select_entities
-
+        # Native entity pickers: searchable, filtered by domain, and the vane fields can be
+        # left empty (no placeholder "" option needed).
         data_schema = vol.Schema({
-            vol.Required(CONF_SOURCE): vol.In(climate_entities),
+            vol.Required(CONF_SOURCE): selector.EntitySelector(
+                selector.EntitySelectorConfig(domain=CLIMATE_DOMAIN)
+            ),
             vol.Optional(CONF_RESTORE_LAST_MODE, default=DEFAULT_RESTORE_LAST_MODE): bool,
             vol.Optional(CONF_DEFAULT_TURN_ON_MODE, default=DEFAULT_TURN_ON_MODE): vol.In(TURN_ON_MODES),
             vol.Optional(CONF_NAME): str,
-            vol.Optional(CONF_HORIZONTAL_VANE_ENTITY): vol.In(
-                select_entities_with_none
+            vol.Optional(CONF_HORIZONTAL_VANE_ENTITY): selector.EntitySelector(
+                selector.EntitySelectorConfig(domain=SELECT_DOMAIN)
             ),
-            vol.Optional(CONF_VERTICAL_VANE_ENTITY): vol.In(
-                select_entities_with_none
+            vol.Optional(CONF_VERTICAL_VANE_ENTITY): selector.EntitySelector(
+                selector.EntitySelectorConfig(domain=SELECT_DOMAIN)
             ),
             vol.Optional(CONF_COORDINATOR_SINGLE_TARGET, default=False): bool,
             vol.Optional(CONF_ROOM_KEY, default=""): str,

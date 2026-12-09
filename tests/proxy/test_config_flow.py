@@ -7,7 +7,9 @@ import logging
 from types import MappingProxyType
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.data_entry_flow import FlowResultType, InvalidData
+from homeassistant.helpers import selector
+import pytest
 
 from custom_components.mitsubishi_climate_proxy.climate import MitsubishiHybridClimate
 from custom_components.mitsubishi_climate_proxy.config_flow import (
@@ -106,3 +108,48 @@ async def test_entity_warns_when_single_target_has_no_room_key(hass, caplog) -> 
     )
     assert entity._cst is False
     assert "room_key is empty" in caplog.text
+
+
+def _schema_field(result, name):
+    for key, validator in result["data_schema"].schema.items():
+        if str(key) == name:
+            return validator
+    raise AssertionError(f"{name} not in the form")
+
+
+async def test_user_flow_uses_native_entity_selectors(hass) -> None:
+    _publish_source(hass)
+    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": "user"})
+
+    for name, domain in (
+        ("source", "climate"),
+        ("horizontal_vane_entity", "select"),
+        ("vertical_vane_entity", "select"),
+    ):
+        field = _schema_field(result, name)
+        assert isinstance(field, selector.EntitySelector), name
+        assert field.config["domain"] in (domain, [domain]), name
+
+
+async def test_user_flow_stores_chosen_vanes_and_drops_empty_ones(hass) -> None:
+    _publish_source(hass)
+    hass.states.async_set("select.room_horizontal_vane", "|", {"options": ["|", "SWING"]})
+    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": "user"})
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {"source": SOURCE, "horizontal_vane_entity": "select.room_horizontal_vane"},
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"]["horizontal_vane_entity"] == "select.room_horizontal_vane"
+    assert "vertical_vane_entity" not in result["data"]
+
+
+async def test_user_flow_rejects_a_source_that_is_not_a_climate(hass) -> None:
+    _publish_source(hass)
+    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": "user"})
+
+    with pytest.raises(InvalidData):
+        await hass.config_entries.flow.async_configure(
+            result["flow_id"], {"source": "select.room_horizontal_vane"}
+        )
