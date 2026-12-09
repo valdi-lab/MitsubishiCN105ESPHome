@@ -44,6 +44,12 @@ TURN_ON_MODE_PRIORITY = ("heat_cool", "auto", "heat", "cool", "dry", "fan_only")
 TURN_ON_MODES = (DEFAULT_TURN_ON_MODE, *TURN_ON_MODE_PRIORITY)
 ATTR_LAST_ACTIVE_HVAC_MODE = "last_active_hvac_mode"
 
+# Fan speeds from slowest to fastest, as the CN105 firmware maps them to the unit
+# (AUTO, QUIET, 1, 2, 3, 4): medium is speed 2 and middle is speed 3. ESPHome sends the
+# list in its own enum order (auto, low, medium, high, middle, diffuse, quiet), so the
+# proxy re-sorts it. Modes not listed here keep their relative order after these.
+FAN_MODE_ORDER = ("auto", "quiet", "diffuse", "low", "medium", "middle", "high")
+
 CONF_SOURCE_ENTITY = "source_entity"
 CONF_HORIZONTAL_VANE_ENTITY = "horizontal_vane_entity"
 # Vertical vane positions exposed as swing modes. Mirrors the horizontal_vane pattern
@@ -859,22 +865,37 @@ class MitsubishiHybridClimate(ClimateEntity, RestoreEntity):
         )
 
     # ════════════════════════════════════════════════════════════════
-    # Fan mode (pass-through)
+    # Fan mode (forwarded, sorted by speed)
     # ════════════════════════════════════════════════════════════════
 
     @property
     def fan_mode(self) -> Optional[str]:
-        """Return the fan setting."""
-        if self._source_state:
-            return self._source_state.attributes.get("fan_mode")
-        return None
+        """Return the fan setting.
+
+        The firmware sends DIFFUSE to the unit as its quiet speed but always reads that
+        speed back as quiet. HA has a translation and an icon for diffuse but none for
+        quiet, so a YAML may list only DIFFUSE; in that case show the read-back quiet as
+        diffuse, otherwise the card has no selected option.
+        """
+        if not self._source_state:
+            return None
+        mode = self._source_state.attributes.get("fan_mode")
+        modes = self._source_state.attributes.get("fan_modes") or []
+        if mode == "quiet" and "quiet" not in modes and "diffuse" in modes:
+            return "diffuse"
+        return mode
 
     @property
     def fan_modes(self) -> Optional[List[str]]:
-        """Return the list of available fan modes."""
-        if self._source_state:
-            return self._source_state.attributes.get("fan_modes")
-        return None
+        """Return the available fan modes, slowest to fastest (see FAN_MODE_ORDER)."""
+        if not self._source_state:
+            return None
+        modes = self._source_state.attributes.get("fan_modes")
+        if not modes:
+            return modes
+        rank = {mode: index for index, mode in enumerate(FAN_MODE_ORDER)}
+        # sorted() is stable: unknown modes stay in their original relative order.
+        return sorted(modes, key=lambda mode: rank.get(mode, len(FAN_MODE_ORDER)))
 
     async def async_set_fan_mode(self, fan_mode: str) -> None:
         """Set new target fan mode."""
@@ -1060,8 +1081,26 @@ class MitsubishiHybridClimate(ClimateEntity, RestoreEntity):
         )
 
     # ════════════════════════════════════════════════════════════════
-    # Temperature bounds
+    # Temperature bounds and step
     # ════════════════════════════════════════════════════════════════
+
+    @property
+    def target_temperature_step(self) -> Optional[float]:
+        """Forward the source's setpoint step (e.g. 1 °C for whole-degree units).
+
+        Without it the card falls back to 0.5 °C steps. HA does not convert the step
+        between units, so it is forwarded only on metric installs; on °F installs the
+        card keeps its own default.
+        """
+        if (
+            self._source_state is None
+            or self._source_unit != UnitOfTemperature.CELSIUS
+        ):
+            return None
+        step = self._source_state.attributes.get("target_temp_step")
+        if isinstance(step, (int, float)) and step > 0:
+            return float(step)
+        return None
 
     @property
     def min_temp(self) -> float:

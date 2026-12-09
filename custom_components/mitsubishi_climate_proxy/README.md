@@ -151,6 +151,18 @@ For dual-setpoint sources:
 *   **Auto Mode**: When the source also advertises `heat_cool`, presents it as `heat_cool` to preserve the existing HomeKit range display. Otherwise, preserves `auto` and controls the midpoint of the range.
 *   **Heat/Cool Mode**: Exposes both Low and High setpoints.
 
+On metric installs the proxy forwards the source's setpoint step (`visual: temperature_step: target_temperature`
+in the ESPHome YAML), so a unit configured with `1` steps by whole degrees in the card instead of 0.5 °C.
+
+### Fan Modes
+*   **Sorted by speed**: ESPHome lists fan modes in its own internal order (`auto, low, medium, high, middle, diffuse, quiet`).
+    The proxy re-sorts them slowest to fastest, as the CN105 firmware maps them to the unit:
+    `auto, quiet, diffuse, low, medium (2), middle (3), high (4)`. Other modes follow in their original order.
+*   **`DIFFUSE` instead of `QUIET`**: Home Assistant has a translation and an icon for `diffuse` but not for `quiet`,
+    so you can list `DIFFUSE` in `supports: fan_mode:`. The firmware sends it to the unit as the quiet speed but reads it
+    back as `quiet`; when the source lists `diffuse` and not `quiet`, the proxy shows that read-back as `diffuse`, so
+    the card keeps the option selected.
+
 ### Horizontal Vane (WideVane)
 When a `horizontal_vane_entity` is configured, the proxy:
 *   Reads the current vane position from the ESPHome `select` entity
