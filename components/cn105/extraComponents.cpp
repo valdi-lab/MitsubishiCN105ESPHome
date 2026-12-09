@@ -306,10 +306,18 @@ void CN105Climate::add_hardware_setting(HardwareSettingSelect* setting) {
     setting->setCallbackFunction([this, setting](const std::string& value, int int_value) {
         ESP_LOGI(LOG_FUNCTIONS_TAG, "Hardware setting change: Code %d -> %d (%s)", setting->get_code(), int_value, value.c_str());
 
-        // Optimistic update done in component
-
-        // Update internal structure
-        this->functions.setValue(setting->get_code(), int_value);
+        // The write sends the whole function table, so it needs a complete read first.
+        if (!this->functions.isValid()) {
+            ESP_LOGW(LOG_FUNCTIONS_TAG, "Hardware setting %d not changed: functions not read from the unit yet, reading them now",
+                setting->get_code());
+            this->isGetFunctions_ = true;
+            return;
+        }
+        if (!this->functions.setValue(setting->get_code(), int_value)) {
+            ESP_LOGW(LOG_FUNCTIONS_TAG, "Hardware setting %d not changed: code or value %d not accepted",
+                setting->get_code(), int_value);
+            return;
+        }
 
         // Trigger write to device
         this->isSetFunctions_ = true;

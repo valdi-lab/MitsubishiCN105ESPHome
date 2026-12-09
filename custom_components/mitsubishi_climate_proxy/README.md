@@ -185,7 +185,12 @@ configurable (defaults shown):
 | `shared_mode_entity` | `input_select.hvac_shared_mode` | the coordinator's current mode (cool/heat) |
 | `season_entity` | `input_select.hvac_season` | season fallback (cooling/heating) |
 | `recompute_event` | `mxz_recompute` | event fired after a write to nudge the coordinator |
-| `comfort_offset` | `6.0` | °F applied to the far band edge in non-coordinator dual-setpoint writes |
+
+The setup and options dialogs reject single-target mode without a `room_key`. A YAML configuration
+or an older entry that enables it without one runs as a plain proxy and logs a warning.
+
+`comfort_offset` was listed here before but never had an effect. It is no longer shown in the
+dialogs; YAML configurations that still set it keep validating and the value is ignored.
 
 **Default is off**, in which case behavior is identical to a plain proxy. The companion coordinator,
 **[ha-mxz-coordinator](https://github.com/dkpnw/ha-mxz-coordinator)**, is now a **one-click HACS

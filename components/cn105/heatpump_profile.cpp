@@ -94,7 +94,12 @@ void HeatPumpProfile::decode_settings() {
     }
 
     // --- START OF MODIFIED SECTION - Reverted widevane section back to more or less original state
-    if ((hp_.data[10] != 0) && (hp_.traits_.supports_swing_mode(climate::CLIMATE_SWING_HORIZONTAL))) {    // wideVane is not always supported
+    // data[10] == 0 means the unit has no wide vane. Decode it whenever something shows it: the
+    // horizontal swing trait, the horizontal vane select or the airflow control select. A select
+    // configured without HORIZONTAL in supports.swing_mode used to never receive any state.
+    const bool wideVaneShown = hp_.traits_.supports_swing_mode(climate::CLIMATE_SWING_HORIZONTAL) ||
+        (hp_.horizontal_vane_select_ != nullptr) || (hp_.airflow_control_select_ != nullptr);
+    if ((hp_.data[10] != 0) && wideVaneShown) {    // wideVane is not always supported
         uint8_t wideVaneByte = hp_.data[10] & 0x0F;
         auto wideVane_opt = cn105_protocol::lookup_value_opt(WIDEVANE_MAP, WIDEVANE, 8, wideVaneByte);
         if (wideVane_opt) {
@@ -325,6 +330,14 @@ void HeatPumpProfile::apply_received_settings(heatpumpSettings& settings) {
         this->reconcile_power_mode(settings, true);
     }
 
+    // Apply the unit's setpoint before update_action(): update_action() sanitizes a missing
+    // dual band, and on a fresh boot it would otherwise fill it with 18/22 defaults before the
+    // real setpoint is known, which then sticks in AUTO/HEAT_COOL.
+    if (this->shouldApplyIncomingSetpoint(settings)) {
+        this->update_target_temperatures(settings.temperature);
+        hp_.currentSettings.temperature = settings.temperature;
+    }
+
     this->update_action();       // update action info on HA climate component
 
     if (hp_.wantedSettings.fan == nullptr) {  // to prevent overwriting a user demand
@@ -337,11 +350,6 @@ void HeatPumpProfile::apply_received_settings(heatpumpSettings& settings) {
 
     if (hp_.wantedSettings.wideVane == nullptr) { // to prevent overwriting a user demand
         this->checkWideVaneSettings(settings);
-    }
-
-    if (this->shouldApplyIncomingSetpoint(settings)) {
-        this->update_target_temperatures(settings.temperature);
-        hp_.currentSettings.temperature = settings.temperature;
     }
 
     hp_.currentSettings.iSee = settings.iSee;
@@ -371,19 +379,8 @@ void HeatPumpProfile::checkVaneSettings(heatpumpSettings& settings, bool updateC
             hp_.currentSettings.vane = settings.vane;
         }
 
-        if (strcmp(settings.vane, "SWING") == 0) {
-            if ((hp_.currentSettings.wideVane != nullptr) && (strcmp(hp_.currentSettings.wideVane, "SWING") == 0)) {
-                hp_.swing_mode = climate::CLIMATE_SWING_BOTH;
-            } else {
-                hp_.swing_mode = climate::CLIMATE_SWING_VERTICAL;
-            }
-        } else {
-            if ((hp_.currentSettings.wideVane != nullptr) && (strcmp(hp_.currentSettings.wideVane, "SWING") == 0)) {
-                hp_.swing_mode = climate::CLIMATE_SWING_HORIZONTAL;
-            } else {
-                hp_.swing_mode = climate::CLIMATE_SWING_OFF;
-            }
-        }
+        hp_.swing_mode = HeatPumpProtocol::swing_mode_from_vanes(settings.vane, hp_.currentSettings.wideVane,
+            hp_.traits_.supports_swing_mode(climate::CLIMATE_SWING_HORIZONTAL));
         ESP_LOGD(LOG_SETTINGS_TAG, "Swing mode is: %i", hp_.swing_mode);
     }
 
@@ -406,19 +403,8 @@ void HeatPumpProfile::checkWideVaneSettings(heatpumpSettings& settings, bool upd
             hp_.currentSettings.wideVane = settings.wideVane;
         }
 
-        if (strcmp(settings.wideVane, "SWING") == 0) {
-            if ((hp_.currentSettings.vane != nullptr) && (strcmp(hp_.currentSettings.vane, "SWING") == 0)) {
-                hp_.swing_mode = climate::CLIMATE_SWING_BOTH;
-            } else {
-                hp_.swing_mode = climate::CLIMATE_SWING_HORIZONTAL;
-            }
-        } else {
-            if ((hp_.currentSettings.vane != nullptr) && (strcmp(hp_.currentSettings.vane, "SWING") == 0)) {
-                hp_.swing_mode = climate::CLIMATE_SWING_VERTICAL;
-            } else {
-                hp_.swing_mode = climate::CLIMATE_SWING_OFF;
-            }
-        }
+        hp_.swing_mode = HeatPumpProtocol::swing_mode_from_vanes(hp_.currentSettings.vane, settings.wideVane,
+            hp_.traits_.supports_swing_mode(climate::CLIMATE_SWING_HORIZONTAL));
         ESP_LOGD(TAG, "Swing mode is: %i", hp_.swing_mode);
     }
 
@@ -447,6 +433,7 @@ void HeatPumpProfile::updateExtraSelectComponents(heatpumpSettings& settings) {
 }
 
 float HeatPumpProfile::decodeSettingsTemperature(const uint8_t* data) {
+    this->temperature_encoding_known_ = true;
     return HeatPumpProtocol::decode_temperature(data, hp_.currentSettings.temperature,
         hp_.use_msz_a24na_setpoint_table_, this->use_temperature_encoding_b_, this->use_temperature_encoding_b_latched_);
 }
@@ -469,6 +456,9 @@ bool HeatPumpProfile::disagreesWithLastUserSetpoint(float incoming) const {
 }
 
 bool HeatPumpProfile::shouldApplyIncomingSetpoint(const heatpumpSettings& settings) {
+    // decode_temperature() returns the previous value for an "unused" byte (0x80); right after
+    // boot, a reconnect or a resync that is the -1 placeholder, never a real setpoint.
+    if (!(settings.temperature > 0)) return false;
     if (hp_.wantedSettings.temperature != -1) return false;
     if (this->hasPendingUserTemperature()) {
         ESP_LOGD(LOG_SETTINGS_TAG, "Ignoring setpoint: pending user temp");
@@ -1208,7 +1198,7 @@ bool HeatPumpProfile::encode_functions(uint8_t* first, uint8_t* second, const he
 
 float HeatPumpProfile::calculate_temperature_setting(float setting) const {
     return HeatPumpProtocol::calculate_temperature_setting(setting, this->use_temperature_encoding_b_,
-        hp_.use_msz_a24na_setpoint_table_);
+        hp_.use_msz_a24na_setpoint_table_, this->temperature_encoding_known_);
 }
 
 void HeatPumpProfile::set_wide_vane_setting(const char* setting) {

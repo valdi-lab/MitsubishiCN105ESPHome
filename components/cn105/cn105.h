@@ -228,7 +228,7 @@ namespace esphome {
         bool isHeatpumpConnected() const { return state_ == DriverState::CONNECTED; }
 
         void sendWantedSettings();
-        void sendWantedSettingsDelegate();
+        bool sendWantedSettingsDelegate();
         // Use the temperature from an external sensor. Use
         // set_remote_temp(0) to switch back to the internal sensor.
         void set_remote_temperature(float);
@@ -407,7 +407,6 @@ namespace esphome {
         void prepareSetPacket(uint8_t* packet, int length);
 
         void publishStateToHA(heatpumpSettings& settings);
-        void publishWantedSettingsStateToHA();
         void publishWantedRunStatesStateToHA();
 
         void heatpumpUpdate(heatpumpSettings& settings);
@@ -433,7 +432,7 @@ namespace esphome {
         void emulateMutex(const char* retryName, std::function<void()>&& f);
 #endif
 
-        void controlDelegate(const esphome::climate::ClimateCall& call);
+        bool controlDelegate(const esphome::climate::ClimateCall& call);
         // Refactor helpers for controlDelegate
         bool processModeChange(const esphome::climate::ClimateCall& call);
         bool processTemperatureChange(const esphome::climate::ClimateCall& call);

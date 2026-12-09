@@ -71,12 +71,12 @@ CONF_HELPER_PREFIX = "helper_prefix"
 CONF_SEASON_ENTITY = "season_entity"
 CONF_SHARED_MODE_ENTITY = "shared_mode_entity"
 CONF_RECOMPUTE_EVENT = "recompute_event"
+# Deprecated: never had an effect. Still accepted in YAML so existing configurations validate.
 CONF_COMFORT_OFFSET = "comfort_offset"
 DEFAULT_HELPER_PREFIX = "hvac"
 DEFAULT_SEASON_ENTITY = "input_select.hvac_season"
 DEFAULT_SHARED_MODE_ENTITY = "input_select.hvac_shared_mode"
 DEFAULT_RECOMPUTE_EVENT = "mxz_recompute"
-DEFAULT_COMFORT_OFFSET = 6.0
 
 PLATFORM_SCHEMA = PLATFORM_SCHEMA.extend(
     {
@@ -92,7 +92,7 @@ PLATFORM_SCHEMA = PLATFORM_SCHEMA.extend(
         vol.Optional(CONF_SEASON_ENTITY, default=DEFAULT_SEASON_ENTITY): cv.string,
         vol.Optional(CONF_SHARED_MODE_ENTITY, default=DEFAULT_SHARED_MODE_ENTITY): cv.string,
         vol.Optional(CONF_RECOMPUTE_EVENT, default=DEFAULT_RECOMPUTE_EVENT): cv.string,
-        vol.Optional(CONF_COMFORT_OFFSET, default=DEFAULT_COMFORT_OFFSET): vol.Coerce(float),
+        vol.Optional(CONF_COMFORT_OFFSET): vol.Coerce(float),  # deprecated, ignored
     }
 )
 
@@ -120,7 +120,6 @@ async def async_setup_platform(
             season_entity=config.get(CONF_SEASON_ENTITY, DEFAULT_SEASON_ENTITY),
             shared_mode_entity=config.get(CONF_SHARED_MODE_ENTITY, DEFAULT_SHARED_MODE_ENTITY),
             recompute_event=config.get(CONF_RECOMPUTE_EVENT, DEFAULT_RECOMPUTE_EVENT),
-            comfort_offset=config.get(CONF_COMFORT_OFFSET, DEFAULT_COMFORT_OFFSET),
             restore_last_mode=config.get(CONF_RESTORE_LAST_MODE, DEFAULT_RESTORE_LAST_MODE),
             default_turn_on_mode=config.get(CONF_DEFAULT_TURN_ON_MODE, DEFAULT_TURN_ON_MODE),
         )],
@@ -162,7 +161,6 @@ async def async_setup_entry(
             season_entity=_opt(CONF_SEASON_ENTITY, DEFAULT_SEASON_ENTITY),
             shared_mode_entity=_opt(CONF_SHARED_MODE_ENTITY, DEFAULT_SHARED_MODE_ENTITY),
             recompute_event=_opt(CONF_RECOMPUTE_EVENT, DEFAULT_RECOMPUTE_EVENT),
-            comfort_offset=_opt(CONF_COMFORT_OFFSET, DEFAULT_COMFORT_OFFSET),
             restore_last_mode=_opt(CONF_RESTORE_LAST_MODE, DEFAULT_RESTORE_LAST_MODE),
             default_turn_on_mode=_opt(CONF_DEFAULT_TURN_ON_MODE, DEFAULT_TURN_ON_MODE),
         )],
@@ -195,7 +193,6 @@ class MitsubishiHybridClimate(ClimateEntity, RestoreEntity):
         season_entity: str = DEFAULT_SEASON_ENTITY,
         shared_mode_entity: str = DEFAULT_SHARED_MODE_ENTITY,
         recompute_event: str = DEFAULT_RECOMPUTE_EVENT,
-        comfort_offset: float = DEFAULT_COMFORT_OFFSET,
         restore_last_mode: bool = DEFAULT_RESTORE_LAST_MODE,
         default_turn_on_mode: str = DEFAULT_TURN_ON_MODE,
     ) -> None:
@@ -218,14 +215,19 @@ class MitsubishiHybridClimate(ClimateEntity, RestoreEntity):
         self._vertical_vane_entity_id = vertical_vane_entity_id
         self._vertical_vane_state = None
         # Coordinator single-target mode (Tesla-style surface).
+        room_key = (room_key or "").strip() or None
         self._cst = bool(coordinator_single_target) and bool(room_key)
+        if coordinator_single_target and not room_key:
+            # The flows reject this; YAML configs and entries saved before that check can still
+            # carry it. Say why the proxy behaves as a plain wrapper.
+            _LOGGER.warning(
+                "%s: coordinator_single_target is enabled but room_key is empty; "
+                "single-target mode stays off",
+                self._name,
+            )
         self._room_key = room_key
         self._helper_prefix = (helper_prefix or DEFAULT_HELPER_PREFIX).strip("._")
         self._season_entity = season_entity or DEFAULT_SEASON_ENTITY
-        try:
-            self._comfort_offset = float(comfort_offset)
-        except (TypeError, ValueError):
-            self._comfort_offset = DEFAULT_COMFORT_OFFSET
         if self._cst:
             # Single-target AUTO model: one comfort target per room; the coordinator owns
             # the firmware band + shared mode. The proxy reads/writes the target helper and

@@ -32,6 +32,8 @@ static const uint32_t DEFAULT_REMOTE_TEMP_KEEPALIVE_INTERVAL_MS = 20000;
 static const int DEFER_SCHEDULE_UPDATE_LOOP_DELAY = 750;
 static const uint32_t RECEIVED_SETPOINT_GRACE_WINDOW_MS = 3000;
 static const uint32_t UI_SETPOINT_ANTIREBOUND_MS = 600;
+// A partial frame silent for longer than this lost bytes (a reply is one ~100 ms burst).
+static const uint32_t FRAME_STALE_GAP_MS = 100;
 
 // A user change that could not be sent (link down) is discarded after this long:
 // it describes a state the user may no longer want.

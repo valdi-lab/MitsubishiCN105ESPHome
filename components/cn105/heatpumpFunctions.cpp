@@ -20,6 +20,7 @@ bool CN105Climate::setFunctions(heatpumpFunctions const& functions) {
     prepareSetPacket(packet1, PACKET_LEN);
     prepareSetPacket(this->functions_second_packet_, PACKET_LEN);
     if (!this->profile_->encode_functions(packet1, this->functions_second_packet_, functions)) {
+        ESP_LOGW(TAG, "setFunctions not sent: the function table has not been read from the unit");
         return false;
     }
 

@@ -127,3 +127,29 @@ TEST(TemperatureEncodingTest, EncodingB_TakesPrecedence) {
     float temp = cn105_protocol::decode_temperature(0x05, 0xB0);
     EXPECT_FLOAT_EQ(temp, 24.0f);
 }
+
+// ---------------------------------------------------------------------------
+// Swing mode derived from the vanes. The wide vane state is now decoded whenever a
+// horizontal_vane_select exists, even without HORIZONTAL in supports.swing_mode; the
+// derived swing mode must then never report HORIZONTAL or BOTH.
+// ---------------------------------------------------------------------------
+using esphome::cn105::HeatPumpProtocol;
+namespace cl = esphome::climate;
+
+TEST(SwingModeFromVanesTest, HorizontalSupported_AllCombinations) {
+    EXPECT_EQ(HeatPumpProtocol::swing_mode_from_vanes("SWING", "SWING", true), cl::CLIMATE_SWING_BOTH);
+    EXPECT_EQ(HeatPumpProtocol::swing_mode_from_vanes("SWING", "|", true), cl::CLIMATE_SWING_VERTICAL);
+    EXPECT_EQ(HeatPumpProtocol::swing_mode_from_vanes("AUTO", "SWING", true), cl::CLIMATE_SWING_HORIZONTAL);
+    EXPECT_EQ(HeatPumpProtocol::swing_mode_from_vanes("AUTO", "|", true), cl::CLIMATE_SWING_OFF);
+}
+
+TEST(SwingModeFromVanesTest, HorizontalNotSupported_IgnoresWideVane) {
+    EXPECT_EQ(HeatPumpProtocol::swing_mode_from_vanes("SWING", "SWING", false), cl::CLIMATE_SWING_VERTICAL);
+    EXPECT_EQ(HeatPumpProtocol::swing_mode_from_vanes("AUTO", "SWING", false), cl::CLIMATE_SWING_OFF);
+}
+
+TEST(SwingModeFromVanesTest, NullVanesAreNotSwinging) {
+    EXPECT_EQ(HeatPumpProtocol::swing_mode_from_vanes(nullptr, nullptr, true), cl::CLIMATE_SWING_OFF);
+    EXPECT_EQ(HeatPumpProtocol::swing_mode_from_vanes("SWING", nullptr, true), cl::CLIMATE_SWING_VERTICAL);
+    EXPECT_EQ(HeatPumpProtocol::swing_mode_from_vanes(nullptr, "SWING", true), cl::CLIMATE_SWING_HORIZONTAL);
+}

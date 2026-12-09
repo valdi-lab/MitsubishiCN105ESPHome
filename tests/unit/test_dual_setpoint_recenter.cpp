@@ -226,6 +226,58 @@ TEST(DualSetpointRecenterTest, Heat_AssignsLowDirectly) {
     EXPECT_NEAR(sim.getLow(), 18.0f, 1e-4f);
 }
 
+// A HEAT setpoint above the stored high edge used to give an inverted band (low > high).
+TEST(DualSetpointRecenterTest, Heat_PushesHighWhenItWouldCross) {
+    BandSim sim;
+    sim.fahr.setUseFahrenheitSupportMode(FahrenheitMode::OFF);
+    sim.setLow(18.0f);
+    sim.setHigh(22.0f);
+
+    sim.updateFromSettingsFixed(CLIMATE_MODE_HEAT, 24.0f);
+
+    EXPECT_FLOAT_EQ(sim.getLow(), 24.0f);
+    EXPECT_FLOAT_EQ(sim.getHigh(), 24.0f);
+}
+
+TEST(DualSetpointRecenterTest, CoolAndDry_PushLowWhenItWouldCross) {
+    for (auto mode : {CLIMATE_MODE_COOL, CLIMATE_MODE_DRY}) {
+        BandSim sim;
+        sim.fahr.setUseFahrenheitSupportMode(FahrenheitMode::OFF);
+        sim.setLow(18.0f);
+        sim.setHigh(22.0f);
+
+        sim.updateFromSettingsFixed(mode, 17.0f);
+
+        EXPECT_FLOAT_EQ(sim.getLow(), 17.0f);
+        EXPECT_FLOAT_EQ(sim.getHigh(), 17.0f);
+    }
+}
+
+// When the edges do not cross, the far edge must stay bit-identical: the Fahrenheit
+// table round trip is not idempotent (#673), so rewriting it would drift the band.
+TEST(DualSetpointRecenterTest, HeatAndCool_LeaveFarEdgeUntouchedWithoutCrossing) {
+    {
+        BandSim sim;
+        sim.fahr.setUseFahrenheitSupportMode(FahrenheitMode::STANDARD);
+        sim.userSetsBandF(61, 82);
+        const float high_before = sim.high_ui;
+
+        sim.updateFromSettingsFixed(CLIMATE_MODE_HEAT, 18.0f);
+
+        EXPECT_EQ(sim.high_ui, high_before);
+    }
+    {
+        BandSim sim;
+        sim.fahr.setUseFahrenheitSupportMode(FahrenheitMode::STANDARD);
+        sim.userSetsBandF(61, 82);
+        const float low_before = sim.low_ui;
+
+        sim.updateFromSettingsFixed(CLIMATE_MODE_COOL, 24.0f);
+
+        EXPECT_EQ(sim.low_ui, low_before);
+    }
+}
+
 TEST(DualSetpointRecenterTest, HeatCool_NaNBounds_InitializedAroundSetpoint) {
     BandSim sim;
     sim.fahr.setUseFahrenheitSupportMode(FahrenheitMode::OFF);

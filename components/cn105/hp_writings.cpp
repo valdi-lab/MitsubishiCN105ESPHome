@@ -94,6 +94,14 @@ bool CN105Climate::writePacket(uint8_t* packet, int length, bool checkIsActive) 
     if ((this->isUARTReady_()) &&
         (this->isHeatpumpConnectionActive() || (!checkIsActive))) {
 
+        // A half-assembled frame that has been silent for a while lost bytes: drop it, otherwise
+        // it would swallow the start of the reply to this packet. A late reply still arriving
+        // (recent bytes) is left alone; it completes and is ignored as stray.
+        if (this->parser_.is_stale(CUSTOM_MILLIS, FRAME_STALE_GAP_MS)) {
+            ESP_LOGW(TAG, "Dropping an incomplete frame (command 0x%02X) before writing", this->parser_.command());
+            this->parser_.reset();
+        }
+
         ESP_LOGD(TAG, "writing packet...");
         this->hpPacketDebug(packet, length, "WRITE");
 
@@ -194,16 +202,13 @@ void CN105Climate::createPacket(uint8_t* packet) {
     packet[21] = checkSum(packet, 21);
 }
 
-void CN105Climate::publishWantedSettingsStateToHA() {
-    this->profile_->apply_wanted_settings();
-    this->publish_state();
-}
-
 void CN105Climate::publishWantedRunStatesStateToHA() {
     this->profile_->apply_wanted_run_states();
 }
 
-void CN105Climate::sendWantedSettingsDelegate() {
+// Returns true when the climate state changed and must be published. The caller publishes
+// after releasing wantedSettingsMutex (see control()).
+bool CN105Climate::sendWantedSettingsDelegate() {
     // Too old to still reflect what the user wants (link was down for a while): drop it.
     // The age is counted from the end of the debounce: checkPendingWantedSettings() only sends
     // after debounce_delay_, so a long debounce must not count as time spent queued.
@@ -214,8 +219,7 @@ void CN105Climate::sendWantedSettingsDelegate() {
                  (unsigned) WANTED_SETTINGS_MAX_AGE_MS, (unsigned) this->debounce_delay_);
         this->wantedSettings.resetSettings();
         this->bus_gate_.release();     // sendWantedSettings() claimed it before calling us
-        this->publish_state();
-        return;
+        return true;
     }
 
     this->lastSend = CUSTOM_MILLIS;
@@ -229,13 +233,14 @@ void CN105Climate::sendWantedSettingsDelegate() {
         // hasChanged stays true, hasBeenSent stays false: checkPendingWantedSettings() sends the
         // newest wanted state once the connection is back. Nothing was published optimistically.
         ESP_LOGW(TAG, "wantedSettings not sent, keeping them queued");
-        return;
+        return false;
     }
 
     this->wantedSettings.hasBeenSent = true;
     this->hpPacketDebug(packet, 22, "WRITE_SETTINGS");
 
-    this->publishWantedSettingsStateToHA();
+    // Optimistic state: published by the caller once the lock is released.
+    this->profile_->apply_wanted_settings();
 
     // as soon as the packet is sent, we reset the settings
     this->wantedSettings.resetSettings();
@@ -244,6 +249,7 @@ void CN105Climate::sendWantedSettingsDelegate() {
     // this might not be necessary but, we give it a try because of issue #32
     // https://github.com/MitsubishiCN105ESPHome/MitsubishiCN105ESPHome/issues/32
     this->loopCycle.deferCycle();
+    return true;
 }
 
 /**
@@ -263,11 +269,21 @@ void CN105Climate::sendWantedSettings() {
             }
 
 #ifdef USE_ESP32
-            std::lock_guard<std::mutex> guard(wantedSettingsMutex);
-            this->sendWantedSettingsDelegate();
+            bool publish;
+            {
+                std::lock_guard<std::mutex> guard(wantedSettingsMutex);
+                publish = this->sendWantedSettingsDelegate();
+            }
+            // Outside the lock, for the same reason as in control().
+            if (publish) {
+                this->publish_state();
+            }
 #else
-            this->emulateMutex("WRITE_SETTINGS", std::bind(&CN105Climate::sendWantedSettingsDelegate, this));
-
+            this->emulateMutex("WRITE_SETTINGS", [this]() {
+                if (this->sendWantedSettingsDelegate()) {
+                    this->publish_state();
+                }
+            });
 #endif
 
         } else {

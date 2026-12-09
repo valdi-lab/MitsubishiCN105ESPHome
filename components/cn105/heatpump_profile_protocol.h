@@ -35,12 +35,17 @@ struct HeatPumpProtocol {
             targets.setTargetTemperature(temperature);
             return;
         }
+        // HEAT/COOL write one edge. The other edge is only touched when it is missing or would
+        // end up on the wrong side (low > high); otherwise it is left exactly as it is, because
+        // the Fahrenheit table round trip is not idempotent (#673).
         if (mode == climate::CLIMATE_MODE_HEAT) {
             targets.setTargetTemperatureLow(temperature);
-            if (std::isnan(targets.getTargetTemperatureHigh())) targets.setTargetTemperatureHigh(temperature);
+            const float high = targets.getTargetTemperatureHigh();
+            if (std::isnan(high) || high < temperature) targets.setTargetTemperatureHigh(temperature);
         } else if (mode == climate::CLIMATE_MODE_COOL || mode == climate::CLIMATE_MODE_DRY) {
             targets.setTargetTemperatureHigh(temperature);
-            if (std::isnan(targets.getTargetTemperatureLow())) targets.setTargetTemperatureLow(temperature);
+            const float low = targets.getTargetTemperatureLow();
+            if (std::isnan(low) || low > temperature) targets.setTargetTemperatureLow(temperature);
         } else if (mode == climate::CLIMATE_MODE_AUTO || mode == climate::CLIMATE_MODE_HEAT_COOL) {
             // The hardware setpoint carries no information about an existing band.
             // Recentring it also ratchets Fahrenheit bands through the non-idempotent
@@ -135,7 +140,10 @@ struct HeatPumpProtocol {
             packet[19] = wanted.circulator ? 1 : 0; packet[7] |= RUN_STATE_PACKET_2[3];
         }
     }
-    static float calculate_temperature_setting(float setting, bool encoding_b, bool special_table = false) {
+    // encoding_known is false until the first settings frame of the boot has been decoded: the
+    // unit may still turn out to use encoding B, so a half degree must not be rounded away yet.
+    static float calculate_temperature_setting(float setting, bool encoding_b, bool special_table = false,
+                                               bool encoding_known = true) {
         if (special_table) {
             setting = std::round(2.0f * setting) / 2.0f;
             return setting < 16.0f ? 16.0f : (setting > 31.0f ? 31.0f : setting);
@@ -146,9 +154,13 @@ struct HeatPumpProtocol {
             if (std::isnan(setting))
                 return setting;
             setting = setting < 16.0f ? 16.0f : (setting > 31.0f ? 31.0f : setting);
-            if (cn105_protocol::lookup_index(TEMP_MAP, 16, static_cast<int>(setting + 0.5)) > -1)
-                return setting;
-            return setting;  // already clamped to the nearer bound of 16–31
+            if (!encoding_known)
+                return setting;  // encode_control() decides at send time, as it always did
+            // Encoding A only carries whole degrees and encode_control() truncates, so return the
+            // degree that will actually be sent: HA then shows what the unit got. Nearest degree,
+            // with x.5 going down so a 0.5 step keeps sending what it always sent (22.5 -> 22).
+            // Truncation sent 22.9 as 22.
+            return std::ceil(setting - 0.5f);
         }
         setting = std::round(2.0f * setting) / 2.0f;
         return setting < 10 ? 10 : (setting > 31 ? 31 : setting);
@@ -160,6 +172,18 @@ struct HeatPumpProtocol {
             wanted.last_user_vane = wanted.vane;
             wanted.last_user_vane_ms = now;
         }
+    }
+    // Climate swing mode shown in HA for a vane / wide vane pair. The wide vane only counts when
+    // the entity advertises horizontal swing: its state can now be known without that trait
+    // (a horizontal_vane_select is enough), and HA must not get a swing mode it does not list.
+    static climate::ClimateSwingMode swing_mode_from_vanes(const char* vane, const char* wide_vane,
+                                                           bool horizontal_supported) {
+        const bool vertical = vane != nullptr && std::strcmp(vane, "SWING") == 0;
+        const bool horizontal = horizontal_supported && wide_vane != nullptr && std::strcmp(wide_vane, "SWING") == 0;
+        if (vertical && horizontal) return climate::CLIMATE_SWING_BOTH;
+        if (vertical) return climate::CLIMATE_SWING_VERTICAL;
+        if (horizontal) return climate::CLIMATE_SWING_HORIZONTAL;
+        return climate::CLIMATE_SWING_OFF;
     }
     static const char* vane_for_packet(const wantedHeatpumpSettings& wanted) {
         return wanted.vane != nullptr ? wanted.vane : wanted.last_user_vane;

@@ -62,7 +62,7 @@ void logCheckWantedSettingsMutex(wantedHeatpumpSettings& settings) {
     }
 
 }
-void CN105Climate::controlDelegate(const esphome::climate::ClimateCall& call) {
+bool CN105Climate::controlDelegate(const esphome::climate::ClimateCall& call) {
     ESP_LOGD("control", "espHome control() interface method called...");
     bool updated = false;
 
@@ -79,6 +79,8 @@ void CN105Climate::controlDelegate(const esphome::climate::ClimateCall& call) {
     if (updated) {
         this->save_setpoint_state_();
     }
+    // The caller publishes the new state once wantedSettingsMutex is released.
+    return updated;
 }
 
 bool CN105Climate::processModeChange(const esphome::climate::ClimateCall& call) {
@@ -133,17 +135,29 @@ void CN105Climate::finalizeControlIfUpdated(bool updated) {
     this->wantedSettings.hasBeenSent = false;
     this->wantedSettings.lastChange = CUSTOM_MILLIS;
     this->debugSettings("control (wantedSettings)", this->wantedSettings);
-    this->publish_state();
 }
 
 void CN105Climate::control(const esphome::climate::ClimateCall& call) {
 
 #ifdef USE_ESP32
-    std::lock_guard<std::mutex> guard(wantedSettingsMutex);
-    this->controlDelegate(call);
-#else    
-    this->emulateMutex("CONTROL_WANTED_SETTINGS", std::bind(&CN105Climate::controlDelegate, this, call));
-#endif    
+    bool updated;
+    {
+        std::lock_guard<std::mutex> guard(wantedSettingsMutex);
+        updated = this->controlDelegate(call);
+    }
+    // Publish outside the lock: publish_state() runs on_state automations synchronously, and
+    // one that calls climate.control on this entity would deadlock on the non-recursive mutex.
+    if (updated) {
+        this->publish_state();
+    }
+#else
+    // emulateMutex defers a re-entrant call instead of blocking, so publishing inside is safe.
+    this->emulateMutex("CONTROL_WANTED_SETTINGS", [this, call]() {
+        if (this->controlDelegate(call)) {
+            this->publish_state();
+        }
+    });
+#endif
 
 }
 
@@ -245,9 +259,15 @@ void CN105Climate::set_remote_temperature(float setting) {
     this->remoteTemperature_ = setting;
     this->shouldSendExternalTemperature_ = true;
     ESP_LOGD(LOG_REMOTE_TEMP, "setting remote temperature to %f", this->remoteTemperature_);
-    this->pingExternalTemperature();
-    if (setting > 0) this->startRemoteTempKeepAlive();
-    else this->stopRemoteTempKeepAlive();
+    if (setting > 0) {
+        this->pingExternalTemperature();
+        this->startRemoteTempKeepAlive();
+    } else {
+        // Back on the internal sensor: there is nothing left to watch. Re-arming the timeout
+        // here made it fire again every period and resend "use internal sensor" forever.
+        this->cancel_timeout(SHEDULER_REMOTE_TEMP_TIMEOUT);
+        this->stopRemoteTempKeepAlive();
+    }
 }
 
 // --- HEAT_COOL band persistence (opt-in: supports.restore_setpoints) ----------------

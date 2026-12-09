@@ -84,6 +84,23 @@ public:
     /// True when a complete frame (header + payload + checksum) has been received.
     bool frame_complete() const { return frame_complete_; }
 
+    /// True while a frame has started (0xFC seen) but is not complete yet.
+    bool in_frame() const { return found_start_ && !frame_complete_; }
+
+    /// Feed one byte and remember when it was read (see is_stale()).
+    void feed(uint8_t byte, uint32_t now_ms) {
+        last_byte_ms_ = now_ms;
+        feed(byte);
+    }
+
+    /// True when a frame has started but nothing arrived for more than max_gap_ms. A reply is
+    /// sent in one burst (about 4.6 ms per byte at 2400 baud), so such a frame lost bytes. Left
+    /// alone, the parser would keep counting and swallow the start of the next frame.
+    /// Unsigned subtraction keeps this correct across millis() rollover.
+    bool is_stale(uint32_t now_ms, uint32_t max_gap_ms) const {
+        return in_frame() && (now_ms - last_byte_ms_) > max_gap_ms;
+    }
+
     /// True when the received checksum matches the computed one.
     /// Only valid after frame_complete() returns true.
     bool checksum_valid() const {
@@ -113,6 +130,7 @@ public:
 
 private:
     uint8_t buffer_[MAX_DATA_BYTES]{};
+    uint32_t last_byte_ms_ = 0;
     bool found_start_ = false;
     bool frame_complete_ = false;
     int bytes_read_ = 0;

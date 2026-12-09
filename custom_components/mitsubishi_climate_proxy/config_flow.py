@@ -30,12 +30,23 @@ CONF_HELPER_PREFIX = "helper_prefix"
 CONF_SEASON_ENTITY = "season_entity"
 CONF_SHARED_MODE_ENTITY = "shared_mode_entity"
 CONF_RECOMPUTE_EVENT = "recompute_event"
-CONF_COMFORT_OFFSET = "comfort_offset"
 DEFAULT_HELPER_PREFIX = "hvac"
 DEFAULT_SEASON_ENTITY = "input_select.hvac_season"
 DEFAULT_SHARED_MODE_ENTITY = "input_select.hvac_shared_mode"
 DEFAULT_RECOMPUTE_EVENT = "mxz_recompute"
-DEFAULT_COMFORT_OFFSET = 6.0
+
+
+def _validate_coordinator(user_input: dict) -> dict:
+    """Return form errors for the coordinator single-target fields.
+
+    Single-target mode builds its helper entity ids from room_key, so it cannot run
+    without one. Without this check the mode would silently stay off.
+    """
+    room_key = (user_input.get(CONF_ROOM_KEY) or "").strip()
+    user_input[CONF_ROOM_KEY] = room_key
+    if user_input.get(CONF_COORDINATOR_SINGLE_TARGET) and not room_key:
+        return {CONF_ROOM_KEY: "room_key_required"}
+    return {}
 
 
 class MitsubishiHybridConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
@@ -48,14 +59,15 @@ class MitsubishiHybridConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         errors = {}
 
         if user_input is not None:
-            # Validate input
-            await self.async_set_unique_id(f"{user_input[CONF_SOURCE]}_hybrid")
-            self._abort_if_unique_id_configured()
+            errors = _validate_coordinator(user_input)
+            if not errors:
+                await self.async_set_unique_id(f"{user_input[CONF_SOURCE]}_hybrid")
+                self._abort_if_unique_id_configured()
 
-            return self.async_create_entry(
-                title=user_input.get(CONF_NAME, user_input[CONF_SOURCE]),
-                data=user_input
-            )
+                return self.async_create_entry(
+                    title=user_input.get(CONF_NAME, user_input[CONF_SOURCE]),
+                    data=user_input
+                )
 
         # Get list of climate entities to offer in dropdown
         climate_entities = [
@@ -86,8 +98,10 @@ class MitsubishiHybridConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             vol.Optional(CONF_SEASON_ENTITY, default=DEFAULT_SEASON_ENTITY): str,
             vol.Optional(CONF_SHARED_MODE_ENTITY, default=DEFAULT_SHARED_MODE_ENTITY): str,
             vol.Optional(CONF_RECOMPUTE_EVENT, default=DEFAULT_RECOMPUTE_EVENT): str,
-            vol.Optional(CONF_COMFORT_OFFSET, default=DEFAULT_COMFORT_OFFSET): vol.Coerce(float),
         })
+        if user_input is not None:
+            # Re-show what the user typed after a validation error.
+            data_schema = self.add_suggested_values_to_schema(data_schema, user_input)
 
         return self.async_show_form(
             step_id="user",
@@ -111,10 +125,15 @@ class MitsubishiHybridOptionsFlow(config_entries.OptionsFlow):
 
     async def async_step_init(self, user_input=None):
         """Manage the options."""
+        errors = {}
         if user_input is not None:
-            return self.async_create_entry(title="", data=user_input)
+            errors = _validate_coordinator(user_input)
+            if not errors:
+                return self.async_create_entry(title="", data=user_input)
 
         cur = {**self.config_entry.data, **self.config_entry.options}
+        if user_input is not None:
+            cur.update(user_input)
         schema = vol.Schema({
             vol.Optional(
                 CONF_RESTORE_LAST_MODE,
@@ -148,10 +167,6 @@ class MitsubishiHybridOptionsFlow(config_entries.OptionsFlow):
                 CONF_RECOMPUTE_EVENT,
                 default=cur.get(CONF_RECOMPUTE_EVENT, DEFAULT_RECOMPUTE_EVENT),
             ): str,
-            vol.Optional(
-                CONF_COMFORT_OFFSET,
-                default=cur.get(CONF_COMFORT_OFFSET, DEFAULT_COMFORT_OFFSET),
-            ): vol.Coerce(float),
         })
 
-        return self.async_show_form(step_id="init", data_schema=schema)
+        return self.async_show_form(step_id="init", data_schema=schema, errors=errors)

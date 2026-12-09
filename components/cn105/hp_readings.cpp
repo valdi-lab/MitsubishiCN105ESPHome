@@ -18,7 +18,7 @@ bool CN105Climate::processInput(void) {
         uint8_t inputData;
         if (this->get_hw_serial_()->read_byte(&inputData)) {
             ESP_LOGV("Decoder", "--> %02X", inputData);
-            this->parser_.feed(inputData);
+            this->parser_.feed(inputData, CUSTOM_MILLIS);
             if (this->parser_.frame_complete()) {
                 this->processDataPacket();
                 this->parser_.reset();

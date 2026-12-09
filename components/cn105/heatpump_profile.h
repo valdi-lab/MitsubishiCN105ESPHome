@@ -51,6 +51,7 @@ class HeatPumpProfile final : public Cn105ProtocolProfile {
     void debug_functions(const uint8_t* packet, unsigned int length);
     bool use_temperature_encoding_b_ = false;
     bool use_temperature_encoding_b_latched_ = false;
+    bool temperature_encoding_known_ = false;  // set by the first decoded settings frame
     bool wide_vane_adjust_ = false;
     uint32_t last_dual_setpoint_change_ms_ = 0;
     char last_dual_setpoint_side_ = 'N';

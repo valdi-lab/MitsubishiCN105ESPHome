@@ -193,6 +193,8 @@ void CN105Climate::registerHardwareSettingsRequests() {
             for (auto* setting : self.hardware_settings_) setting->set_enabled(false);
             return false;
         }
+        // A later valid reply (e.g. after the get-functions button) makes the selects usable again.
+        for (auto* setting : self.hardware_settings_) setting->set_enabled(true);
         // A manual request without configured selectors runs only once.
         if (self.hardware_settings_.empty()) self.scheduler_.disable_request(code);
         return true;

@@ -60,22 +60,23 @@ TEST(CalculateTempTest, EncodingA_InRangeWholeUnchanged) {
     EXPECT_FLOAT_EQ(HeatPumpProtocol::calculate_temperature_setting(31.0f, false), 31.0f);
 }
 
-TEST(CalculateTempTest, EncodingA_InRangeHalfUnchanged) {
-    EXPECT_FLOAT_EQ(HeatPumpProtocol::calculate_temperature_setting(16.5f, false), 16.5f);
-    EXPECT_FLOAT_EQ(HeatPumpProtocol::calculate_temperature_setting(22.5f, false), 22.5f);
-    EXPECT_FLOAT_EQ(HeatPumpProtocol::calculate_temperature_setting(30.5f, false), 30.5f);
+// Encoding A carries whole degrees only. calculate_temperature_setting() returns the degree
+// that encode_control() will send, so HA shows what the unit actually got.
+// (Before: the value was returned unrounded while encode truncated, e.g. 22.9 went out as 22
+// and HA kept showing 22.9.)
+
+TEST(CalculateTempTest, EncodingA_HalfDegreeGoesDown_SameWireValueAsBefore) {
+    // x.5 rounds down so a 0.5 UI step keeps sending what truncation sent.
+    EXPECT_FLOAT_EQ(HeatPumpProtocol::calculate_temperature_setting(16.5f, false), 16.0f);
+    EXPECT_FLOAT_EQ(HeatPumpProtocol::calculate_temperature_setting(22.5f, false), 22.0f);
+    EXPECT_FLOAT_EQ(HeatPumpProtocol::calculate_temperature_setting(30.5f, false), 30.0f);
 }
 
-TEST(CalculateTempTest, EncodingA_HalfDegree_RoundsToNearest) {
-    // 22.5 → rounds to 23 via (int)(22.5 + 0.5) = 23 → found in TEMP_MAP
-    float result = HeatPumpProtocol::calculate_temperature_setting(22.5f, false);
-    EXPECT_FLOAT_EQ(result, 22.5f); // returns the input if lookup succeeds
-}
-
-TEST(CalculateTempTest, EncodingA_HalfDegree_22_3_RoundsTo22) {
-    // (int)(22.3 + 0.5) = (int)(22.8) = 22 → found in TEMP_MAP
-    float result = HeatPumpProtocol::calculate_temperature_setting(22.3f, false);
-    EXPECT_FLOAT_EQ(result, 22.3f); // returns the input since lookup for 22 succeeds
+TEST(CalculateTempTest, EncodingA_RoundsToNearestDegree) {
+    EXPECT_FLOAT_EQ(HeatPumpProtocol::calculate_temperature_setting(22.3f, false), 22.0f);
+    EXPECT_FLOAT_EQ(HeatPumpProtocol::calculate_temperature_setting(22.6f, false), 23.0f);
+    EXPECT_FLOAT_EQ(HeatPumpProtocol::calculate_temperature_setting(22.9f, false), 23.0f);
+    EXPECT_FLOAT_EQ(HeatPumpProtocol::calculate_temperature_setting(22.0f, false), 22.0f);
 }
 
 TEST(CalculateTempTest, EncodingA_NaN_Passthrough) {
@@ -169,4 +170,12 @@ TEST(CalculateTempTest, A24na_InRangeUnchanged) {
 
 TEST(CalculateTempTest, A24na_NaN_Passthrough) {
     EXPECT_TRUE(std::isnan(HeatPumpProtocol::calculate_temperature_setting(NAN, false, true)));
+}
+
+// Before the first settings frame the encoding is unknown: the unit may use encoding B, so the
+// half degree is kept and encode_control() decides at send time (behaviour before the rounding).
+TEST(CalculateTempTest, EncodingUnknown_KeepsHalfDegree) {
+    EXPECT_FLOAT_EQ(HeatPumpProtocol::calculate_temperature_setting(21.5f, false, false, false), 21.5f);
+    EXPECT_FLOAT_EQ(HeatPumpProtocol::calculate_temperature_setting(21.7f, false, false, false), 21.7f);
+    EXPECT_FLOAT_EQ(HeatPumpProtocol::calculate_temperature_setting(12.0f, false, false, false), 16.0f);
 }

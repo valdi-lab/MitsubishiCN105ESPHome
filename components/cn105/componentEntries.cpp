@@ -217,6 +217,14 @@ void CN105Climate::checkBusTimeout() {
         ESP_LOGW(TAG, "No ack for setFunctions, re-reading settings");
         this->isGetFunctions_ = true;
         break;
+    case cn105::BusRequestKind::SET_SETTINGS:
+        // The SET may have been lost. HA already shows the wanted state (published when it was
+        // written) and a settings read only republishes what differs from currentSettings, so
+        // HA would keep showing it. Forget currentSettings, as a reconnect does: the next 0x02
+        // read then republishes what the unit really holds.
+        ESP_LOGW(TAG, "No ack for wantedSettings, resyncing from the next settings read");
+        this->currentSettings.resetSettings();
+        break;
     default:
         ESP_LOGW(TAG, "No heat pump reply to request (kind %u)", static_cast<unsigned>(*expired_kind));
         break;

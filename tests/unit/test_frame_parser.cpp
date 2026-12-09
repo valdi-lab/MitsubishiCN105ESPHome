@@ -199,3 +199,77 @@ TEST(FrameParser, SequentialFrames) {
     EXPECT_EQ(parser.data()[0], 0x03);  // room temp
     EXPECT_EQ(parser.data()[3], 0x0D);  // 23°C encoding A
 }
+
+// ════════════════════════════════════════════════════════════════
+// Truncated frame: in_frame() lets the owner drop it before the next request,
+// so the next reply is parsed instead of being swallowed.
+// ════════════════════════════════════════════════════════════════
+
+TEST(FrameParser, InFrameTracksAPartialFrame) {
+    FrameParser parser;
+    EXPECT_FALSE(parser.in_frame());
+    parser.feed(0x00);              // garbage before a start byte
+    EXPECT_FALSE(parser.in_frame());
+    parser.feed(0xFC);
+    EXPECT_TRUE(parser.in_frame());
+    parser.reset();
+    EXPECT_FALSE(parser.in_frame());
+}
+
+TEST(FrameParser, ResetAfterTruncatedFrameLetsTheNextFrameParse) {
+    const uint8_t frame[] = {
+        0xFC, 0x62, 0x01, 0x30, 0x10,
+        0x02, 0x00, 0x00, 0x00, 0x01, 0x1C, 0x00, 0x00,
+        0x00, 0x00, 0x03, 0xA7, 0x00, 0x00, 0x00, 0x00,
+        0x94
+    };
+
+    // Without a reset, the next frame's bytes complete the truncated one and the checksum fails.
+    {
+        FrameParser parser;
+        for (size_t i = 0; i < 10; ++i) parser.feed(frame[i]);
+        for (size_t i = 0; i < sizeof(frame) && !parser.frame_complete(); ++i) parser.feed(frame[i]);
+        ASSERT_TRUE(parser.frame_complete());
+        EXPECT_FALSE(parser.checksum_valid());
+    }
+    // With the reset the owner does before writing, the next frame parses cleanly.
+    {
+        FrameParser parser;
+        for (size_t i = 0; i < 10; ++i) parser.feed(frame[i]);
+        ASSERT_TRUE(parser.in_frame());
+        parser.reset();
+        for (size_t i = 0; i < sizeof(frame); ++i) parser.feed(frame[i]);
+        ASSERT_TRUE(parser.frame_complete());
+        EXPECT_TRUE(parser.checksum_valid());
+        EXPECT_EQ(parser.command(), 0x62);
+    }
+}
+
+TEST(FrameParser, IsStaleOnlyForASilentPartialFrame) {
+    FrameParser parser;
+    EXPECT_FALSE(parser.is_stale(5000, 100));          // nothing started
+
+    parser.feed(0xFC, 1000);
+    parser.feed(0x62, 1005);
+    EXPECT_FALSE(parser.is_stale(1050, 100));          // still arriving: a late reply is left alone
+    EXPECT_TRUE(parser.is_stale(1106, 100));           // silent for > 100 ms: bytes were lost
+
+    // Rollover: last byte just before the wrap, check just after it.
+    FrameParser wrap;
+    wrap.feed(0xFC, 0xFFFFFFF0u);
+    EXPECT_FALSE(wrap.is_stale(0x00000010u, 100));     // 32 ms later
+    EXPECT_TRUE(wrap.is_stale(0x00000100u, 100));      // 272 ms later
+}
+
+TEST(FrameParser, IsStaleIsFalseOnceTheFrameIsComplete) {
+    const uint8_t frame[] = {
+        0xFC, 0x62, 0x01, 0x30, 0x10,
+        0x02, 0x00, 0x00, 0x00, 0x01, 0x1C, 0x00, 0x00,
+        0x00, 0x00, 0x03, 0xA7, 0x00, 0x00, 0x00, 0x00,
+        0x94
+    };
+    FrameParser parser;
+    for (size_t i = 0; i < sizeof(frame); ++i) parser.feed(frame[i], 1000 + static_cast<uint32_t>(i) * 5);
+    ASSERT_TRUE(parser.frame_complete());
+    EXPECT_FALSE(parser.is_stale(10000, 100));
+}
